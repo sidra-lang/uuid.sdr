@@ -17,6 +17,7 @@
 
 use std.option.{Option, Some, None}
 use std.result.{Result, Ok, Err}
+use std.conc.{AtomicInt, atomicNew, atomicLoad, atomicCas}
 use std.buf.{StringBuf, bufWithCap, bufPushByte, bufPushStr, bufToString}
 use std.rand.{Rng, fromEntropy, nextI64}
 use std.str.{intToStr}
@@ -524,11 +525,14 @@ pub verified def v7NextAt(gen: V7Generator, tsMs: Int64): Result (Uuid)(UuidErro
 pub def v7Next(gen: V7Generator): Result (Uuid)(UuidError) =
     v7NextAt(gen, nowMs())
 
-// Lazy module-level default monotonic generator for `v7()`.
-def defaultV7GenCell: Cell (Option (V7Generator)) = cellNew(None)
+// Lock-free module-level default monotonic state `(lastMs << 12) | lastSeq` for `v7()`
+// (`-1` = uninitialized). Packing the 48-bit Unix ms timestamp and 12-bit sub-ms counter
+// into a single 60-bit `AtomicInt` keeps `v7()` `Send`-safe and data-race-free across
+// concurrent tasks/fibers while remaining compatible with both Native and JS targets.
+def defaultV7State: AtomicInt = atomicNew(-1)
 
-/// Generate a monotonic UUID v7 using the current wall-clock time (`sys.time.nowMs()`)
-/// and the module's default monotonic generator.
+/// Generate a monotonic, thread-safe (`Send`) UUID v7 using the current wall-clock time
+/// (`sys.time.nowMs()`) and the module's lock-free default monotonic state.
 ///
 /// Returns `Err(EntropyUnavailable)` when `supportsDefaultEntropy()` is `false`
 /// (e.g. Sidra v0.3.0's JS / Wasm32 deterministic counter stub), or
@@ -536,16 +540,55 @@ def defaultV7GenCell: Cell (Option (V7Generator)) = cellNew(None)
 /// seq `4095`) is exhausted. On stub runtimes, construct a generator with
 /// `v7GeneratorFromRng` and call `v7Next` / `v7NextAt`. Note: cannot detect Native
 /// clock+PID fallback if OS CSPRNG fails.
-pub def v7(): Result (Uuid)(UuidError) = match cellGet(defaultV7GenCell) {
-    Some(gen) -> v7Next(gen),
-    None -> match v7GeneratorNew() {
-        Ok(gen) -> {
-            cellSet(defaultV7GenCell, Some(gen));
-            v7Next(gen)
-        },
-        Err(e) -> Err(e),
-    },
-}
+pub def v7(): Result (Uuid)(UuidError) =
+    if (!supportsDefaultEntropy()) {
+        Err(EntropyUnavailable)
+    } else {
+        let maxTs = (1 << 48) - 1;
+        let (randAWord, r1) = nextI64(fromEntropy());
+        let (randB, _) = nextI64(r1);
+        let initSeq = (randAWord >>> 53) & 0x7FF;
+        let done = cell false;
+        let out: Cell (Result (Uuid)(UuidError)) = cell Err(TimestampExhausted);
+        while (!@done) {
+            let tsMs = nowMs();
+            if (tsMs > maxTs) {
+                out <- Err(TimestampExhausted);
+                done <- true
+            } else {
+                let clampedTs = if (tsMs < 0) 0 else tsMs;
+                let cur = atomicLoad(defaultV7State);
+                let (nextRes, nextPacked) = if (cur < 0) {
+                    (Ok((clampedTs, initSeq)), (clampedTs << 12) | initSeq)
+                } else {
+                    let prevMs = cur >>> 12;
+                    let prevSeq = cur & 0xFFF;
+                    if (clampedTs > prevMs) {
+                        (Ok((clampedTs, initSeq)), (clampedTs << 12) | initSeq)
+                    } else if (prevSeq < 0xFFF) {
+                        let ns = prevSeq + 1;
+                        (Ok((prevMs, ns)), (prevMs << 12) | ns)
+                    } else if (prevMs >= maxTs) {
+                        (Err(TimestampExhausted), cur)
+                    } else {
+                        let bm = prevMs + 1;
+                        (Ok((bm, 0)), bm << 12)
+                    }
+                };
+                match nextRes {
+                    Err(e) -> {
+                        out <- Err(e);
+                        done <- true
+                    },
+                    Ok((ms, seq)) -> if (atomicCas(defaultV7State, cur, nextPacked)) {
+                        out <- Ok(v7FromParts(ms, seq, randB));
+                        done <- true
+                    },
+                }
+            }
+        };
+        @out
+    }
 
 // ============================================================================
 // Formatting (RFC 9562 Section 4)
