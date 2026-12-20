@@ -97,7 +97,7 @@ pub data UuidError {
 
 /// Display conversion concept for human-readable string rendering.
 pub concept Show a {
-    show: (a) -> String
+    def show: (a) -> String
 }
 
 /// Stateful monotonic UUID v7 generator implementing RFC 9562 Section 6.2
@@ -177,24 +177,24 @@ pub verified def compareUuid(a: Uuid, b: Uuid): Int
         if (c != 0) c else compareU64(a.lo, b.lo)
     }
 
-pub instance Eq Uuid {
-    def eq(a, b) = a.hi == b.hi && a.lo == b.lo
+instance Eq Uuid {
+    def (==)(a, b) = a.hi == b.hi && a.lo == b.lo
 }
 
-pub instance Ord Uuid {
+instance Ord Uuid {
     def compare(a, b) = compareUuid(a, b)
 }
 
-pub instance Show Uuid {
+instance Show Uuid {
     def show(u) = toString(u)
 }
 
-pub instance Encode Uuid {
+instance Encode Uuid {
     def encode(u) = strVal(toString(u))
 }
 
-pub instance Eq UuidVariant {
-    def eq(a, b) = match (a, b) {
+instance Eq UuidVariant {
+    def (==)(a, b) = match (a, b) {
         (VariantNcs, VariantNcs) -> true,
         (VariantRfc4122, VariantRfc4122) -> true,
         (VariantMicrosoft, VariantMicrosoft) -> true,
@@ -203,7 +203,7 @@ pub instance Eq UuidVariant {
     }
 }
 
-pub instance Show UuidVariant {
+instance Show UuidVariant {
     def show(v) = match v {
         VariantNcs -> "NCS",
         VariantRfc4122 -> "RFC4122",
@@ -212,8 +212,8 @@ pub instance Show UuidVariant {
     }
 }
 
-pub instance Eq UuidError {
-    def eq(a, b) = match (a, b) {
+instance Eq UuidError {
+    def (==)(a, b) = match (a, b) {
         (InvalidLength { expected: e1, actual: a1 }, InvalidLength { expected: e2, actual: a2 }) ->
             e1 == e2 && a1 == a2,
         (InvalidHexChar { position: p1, byte: b1 }, InvalidHexChar { position: p2, byte: b2 }) ->
@@ -252,7 +252,7 @@ pub verified def formatUuidError(err: UuidError): String = match err {
         "default fromEntropy() is a deterministic stub on this runtime (e.g. JS/Wasm32); supply host randomness via v4WithRng, v4FromI64, or v7GeneratorFromRng",
 }
 
-pub instance Show UuidError {
+instance Show UuidError {
     def show(e) = formatUuidError(e)
 }
 
