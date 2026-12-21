@@ -16,7 +16,7 @@ use std.result.{Ok, Err}
 use std.rand.{Rng, fromIntSeed, nextI64}
 use std.str.{intToStr, i64ToStr}
 use std.codec.{encode, VStr}
-use std.task.{spawn, await}
+use std.conc.{spawn, await}
 use sys.env.{argCount, argAt}
 use sys.time.{nowMs}
 use sys.io.{eprintLn}
@@ -168,7 +168,7 @@ def main(): Void = {
             cellSet(i4, idx + 1)
         };
         // Send concurrency check: `supportsDefaultEntropy`, `v4`, `v7`, and `v7GeneratorNew`
-        // must be callable inside `std.task.spawn` without capturing non-`Send` state.
+        // must be callable inside `std.conc.spawn` without capturing non-`Send` state.
         let tEnt = spawn(() -> supportsDefaultEntropy());
         assertTrue("spawn_supports_default_entropy", await(tEnt));
         let tV4A = spawn(() -> v4());
